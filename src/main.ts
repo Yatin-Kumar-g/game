@@ -1,3 +1,4 @@
+import { Battlefield } from './battlefield';
 import Phaser from 'phaser';
 import { BLASTERS, FINISH, MAX_ENERGY, price, readProfile, Run, saveProfile, SECTORS, type RunEvent } from './game';
 import { RoadScene } from './road-scene';
@@ -30,22 +31,25 @@ let noticeUntil = 0;
 let majorNoticeUntil = 0;
 let steeringPointer: number | null = null;
 
-const scene = new RoadScene(() => run, () => {
+const canvas = element('canvas');
+const surface = document.createElement('canvas');
+const context = surface.getContext('webgl2', { antialias: true, alpha: false });
+let scene: RoadScene | Battlefield;
+if (context) {
+  scene = new Battlefield(canvas, surface, context, () => run, renderHud);
   nodes.primary.disabled = false;
   renderMenu();
-});
-
-const canvas = element('canvas');
-const game = new Phaser.Game({
-  type: Phaser.AUTO,
-  parent: canvas,
-  scene,
-  backgroundColor: '#80674e',
-  render: { antialias: true },
-  disableContextMenu: true,
-  scale: { mode: Phaser.Scale.RESIZE, width: canvas.clientWidth, height: canvas.clientHeight },
-});
-game.events.on(Phaser.Core.Events.POST_STEP, renderHud);
+} else {
+  scene = new RoadScene(() => run, () => {
+    nodes.primary.disabled = false;
+    renderMenu();
+  });
+  const game = new Phaser.Game({
+    type: Phaser.CANVAS, parent: canvas, scene, disableContextMenu: true,
+    scale: { mode: Phaser.Scale.RESIZE, width: canvas.clientWidth, height: canvas.clientHeight },
+  });
+  game.events.on(Phaser.Core.Events.POST_STEP, renderHud);
+}
 renderHud();
 renderSound();
 
@@ -231,7 +235,7 @@ canvas.onpointerdown = event => {
 };
 canvas.onpointermove = event => {
   if (event.pointerId !== steeringPointer) return;
-  const laneWidth = (canvas.clientHeight * 30 / 570 + canvas.clientWidth * .44) / 1.5;
+  const laneWidth = scene instanceof Battlefield ? scene.laneWidth : (canvas.clientHeight * 30 / 570 + canvas.clientWidth * .44) / 1.5;
   run.steer(run.lane + (event.clientX - lastX) / laneWidth);
   lastX = event.clientX;
 };
