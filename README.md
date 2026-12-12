@@ -1,6 +1,8 @@
 # Dustline Runner
 
-An original 2.5D squad shooter built with Phaser 3, TypeScript, and Vite. Lead your divers along a floating ocean causeway, recruit allies, clear waves of reef creatures, and defeat the Leviathan.
+An original 3D squad shooter built with Three.js, TypeScript, and Vite. Lead your divers along a floating ocean causeway, recruit allies, clear waves of reef creatures, and defeat the Leviathan.
+
+WebGL 2 enables the 3D scene. Browsers without WebGL 2 use the Phaser canvas view with the same rules and controls. Models, animations and effects are generated in code, so the game needs no external art downloads.
 
 ## Play
 
@@ -44,6 +46,9 @@ The build outputs one self-contained file at `dist/index.html`. It can be hosted
 ## Source layout
 
 - `src/game.ts` holds road layouts, pickup and collision rules, forms, upgrades and saves.
+- `src/models.ts` builds and animates the diver squad, reef crawlers and Leviathan using instanced geometry.
+- `src/ocean.ts` creates the ocean shader, sky, islands, lighthouses and causeway.
+- `src/battlefield.ts` handles the 3D camera, pickups, hit effects, tracers and boss warnings.
 - `src/road-scene.ts` projects the ocean course in Phaser and draws the runner, enemies and visual effects.
 - `src/main.ts` connects controls, sound, menus and stats to the game.
 - `src/style.css` styles desktop and mobile layouts.
