@@ -1,9 +1,9 @@
 import { drawDiver } from './diver';
 import Phaser from 'phaser';
-import { FINISH, itemLane, Run, SIGHT, type RoadItem, type RunEvent } from './game';
+import { FINISH, formation, itemLane, Run, SIGHT, type RoadItem, type RunEvent } from './game';
 
 const HEIGHT = 570;
-const HORIZON = 179;
+const HORIZON = 135;
 const GROUND = 475;
 
 type Effect = RunEvent & { born: number };
@@ -42,8 +42,9 @@ export class RoadScene extends Phaser.Scene {
     this.road(run);
     this.used = 0;
     this.drawNear(run);
-    for (let i = this.used; i < this.labels.length; i++) this.labels[i].setVisible(false);
     this.drawEffects(run);
+    if (run.fightingBoss) this.label(run.boss.hp + ' / ' + run.boss.maxHp, this.width / 2, 32, 18, '#ffffff');
+    for (let i = this.used; i < this.labels.length; i++) this.labels[i].setVisible(false);
   }
 
   private polygon(color: number, points: number[], alpha = 1) {
@@ -95,6 +96,23 @@ export class RoadScene extends Phaser.Scene {
 
   private road(run: Run) {
     const g = this.art;
+    // A floating stormglass causeway rests above the water.
+    const farLeft = this.project(-1.55, SIGHT), farRight = this.project(1.55, SIGHT);
+    const nearLeft = this.project(-1.55,-18), nearRight = this.project(1.55,-18);
+    this.polygon(0x113248,[farLeft.x,farLeft.y,farRight.x,farRight.y,nearRight.x,nearRight.y,nearLeft.x,nearLeft.y],.88);
+    for (let mark = -1; mark < 12; mark++) {
+      const depth = mark * 12 - run.distance % 12;
+      if (depth < -14 || depth > SIGHT) continue;
+      const a = this.project(-1.49,depth), b = this.project(1.49,depth);
+      g.lineStyle(1,0x7adfeb,.20).lineBetween(a.x,a.y,b.x,b.y);
+    }
+    if (run.fightingBoss && run.bossTimer > 0) {
+      const nearA = this.project(run.bossLane - .42, -9);
+      const nearB = this.project(run.bossLane + .42, -9);
+      const farA = this.project(run.bossLane - .42, 47);
+      const farB = this.project(run.bossLane + .42, 47);
+      this.polygon(0xff654b,[nearA.x,nearA.y,nearB.x,nearB.y,farB.x,farB.y,farA.x,farA.y],.23 + (1-run.bossTimer/1.65)*.45);
+    }
     for (const lane of [-1.5, 1.5]) {
       const a = this.project(lane,SIGHT);
       const b = this.project(lane,-15);
@@ -140,14 +158,53 @@ export class RoadScene extends Phaser.Scene {
       const p = this.project(itemLane(item, run.time), depth);
       this.item(item, p.x, p.y, p.size, run.time);
     }
-    const player = this.project(run.position, 0);
-    const size = 0.86 + run.energy * 0.005;
-    this.runner(player.x, player.y, size, run);
+    const size = (0.76 + run.energy * .004) * (run.squad === 1 ? 1 : Math.min(.62, this.width / 650));
+    for (const member of formation(run.position, run.squad)) {
+      const player = this.project(member.lane, -member.row * 4);
+      this.runner(player.x, player.y, size, run);
+    }
+  }
+
+  private label(value: string, x: number, y: number, size: number, color = '#ffffff') {
+    const label = this.labels[this.used] ?? this.add.text(0,0,'',{
+      fontFamily:'Arial', fontStyle:'bold', stroke:'#092438', strokeThickness:3
+    }).setOrigin(.5);
+    this.labels[this.used++] = label;
+    label.setVisible(true).setText(value).setColor(color)
+      .setFontSize(Math.max(12,size*this.art.scaleX))
+      .setPosition(x*this.art.scaleX,y*this.art.scaleY);
   }
 
   private item(item: RoadItem, x: number, y: number, s: number, time: number) {
     const g = this.art;
     const bob = Math.sin(time * 5 + item.at) * 5 * s;
+    if (item.kind === 'recruit' || item.kind === 'double') {
+      const w = 34 + 52*s;
+      const h = 24 + 25*s;
+      const top = y - h - 9*s;
+      g.fillStyle(0x0a243d,.8).fillRoundedRect(x-w/2,top,w,h,5);
+      g.fillStyle(0x63ebde,.25).fillRoundedRect(x-w/2,top,w,h,5);
+      g.lineStyle(2,0x6affed).strokeRoundedRect(x-w/2,top,w,h,5);
+      g.fillStyle(0x80fff5,.6).fillRect(x-w/2,y-3*s,w,4*s);
+      this.label(item.kind === 'double' ? '×2' : '+2',x,top+h/2,17+8*s,'#baffed');
+      return;
+    }
+    if (item.kind === 'boss') {
+      const b = Math.max(.45,s)*2.5;
+      g.fillStyle(0x102039,.75).fillEllipse(x,y,100*b,23*b);
+      for (const side of [-1,1]) {
+        this.polygon(0x633a96,[x+side*17*b,y-60*b,x+side*50*b,y-43*b,x+side*65*b,y-12*b,x+side*30*b,y-26*b]);
+        this.polygon(0x9b51bb,[x+side*25*b,y-49*b,x+side*60*b,y-16*b,x+side*34*b,y-32*b]);
+        this.polygon(0xe7aaff,[x+side*22*b,y-82*b,x+side*31*b,y-59*b,x+side*14*b,y-65*b]);
+      }
+      g.fillStyle(0x482b78).fillEllipse(x,y-42*b,63*b,75*b);
+      g.fillStyle(0x9360c8).fillEllipse(x,y-65*b,55*b,33*b);
+      g.fillStyle(0xffb24e).fillEllipse(x,y-60*b,30*b,9*b);
+      g.fillStyle(0x17102c).fillRoundedRect(x-40*b,y-99*b,80*b,7*b,2);
+      g.fillStyle(0xff7979).fillRoundedRect(x-40*b,y-99*b,80*b*item.hp/item.maxHp,7*b,2);
+      this.label('LEVIATHAN',x,y-112*b,15,'#ffcf80');
+      return;
+    }
     if (item.kind === 'gun') {
       const radius = 14 + 19 * s;
       const cy = y - radius - 10*s + bob;
@@ -156,12 +213,7 @@ export class RoadScene extends Phaser.Scene {
       const unit = radius / 16;
       g.fillStyle(0xffce64).fillRect(x-9*unit,cy-9*unit,18*unit,5*unit)
         .fillRect(x-7*unit,cy-5*unit,5*unit,6*unit);
-      const label = this.labels[this.used] ?? this.add.text(0,0,'',{
-        fontFamily:'Arial',fontStyle:'bold',color:'#ffffff'
-      }).setOrigin(.5);
-      this.labels[this.used++] = label;
-      label.setVisible(true).setText(String(item.hp)).setFontSize(Math.max(13,radius*.78*this.art.scaleX))
-        .setPosition(x*this.art.scaleX,(cy+radius*.43)*this.art.scaleY);
+      this.label(String(item.hp),x,cy+radius*.43,radius*.78);
       return;
     }
     if (item.kind === 'coin' || item.kind === 'food' || item.kind === 'cell') {
@@ -196,13 +248,20 @@ export class RoadScene extends Phaser.Scene {
         .lineBetween(x - 20 * s, y - 5 * s, x + 20 * s, y - 40 * s)
         .lineBetween(x - 20 * s, y - 40 * s, x + 20 * s, y - 5 * s);
     } else {
-      y += bob - 26 * s;
-      g.fillStyle(0x15252a).fillRoundedRect(x - 32 * s, y - 9 * s, 64 * s, 19 * s, 6 * s);
-      g.fillStyle(0x7d7887).fillRoundedRect(x - 23 * s, y - 17 * s, 46 * s, 34 * s, 7 * s);
-      g.fillStyle(0x263035).fillRoundedRect(x - 17 * s, y - 8 * s, 34 * s, 15 * s, 4 * s);
-      for (let i = 0; i < item.maxHp; i++) {
-        g.fillStyle(i < item.hp ? 0xff775d : 0x6a474b).fillRect(x + (i * 6 - item.maxHp * 3) * s, y - 3 * s, 5 * s, 5 * s);
+      const body = 0x775e9b;
+      const bright = 0xfab36d;
+      // Armored reef creatures walk on the causeway.
+      const stride = Math.sin(time * 9 + item.at) * 5*s;
+      g.fillStyle(0x312944).fillRect(x-12*s,y-18*s,9*s,18*s-stride)
+        .fillRect(x+3*s,y-18*s,9*s,18*s+stride);
+      g.fillStyle(body).fillRoundedRect(x-15*s,y-47*s,30*s,31*s,5*s);
+      for (const side of [-1,1]) {
+        this.polygon(0x645382,[x+side*12*s,y-42*s,x+side*23*s,y-34*s,x+side*18*s,y-16*s,x+side*10*s,y-26*s]);
       }
+      g.fillStyle(0x9e83ca).fillRoundedRect(x-13*s,y-62*s,26*s,20*s,5*s);
+      g.fillStyle(bright).fillRect(x-8*s,y-55*s,16*s,3*s);
+      g.fillStyle(0x342e50).fillRect(x-13*s,y-70*s,26*s,4*s);
+      g.fillStyle(0xff916b).fillRect(x-13*s,y-70*s,26*s*item.hp/item.maxHp,4*s);
     }
   }
 
@@ -217,16 +276,19 @@ export class RoadScene extends Phaser.Scene {
 
   private drawEffects(run: Run) {
     const g = this.art;
-    this.effects = this.effects.filter(event => this.clock - event.born < (event.kind === 'shot' ? 120 : 480));
+    this.effects = this.effects.filter(event => this.clock - event.born < (event.kind === 'shot' ? 170 : 480));
     for (const event of this.effects) {
       const age = this.clock - event.born;
       const p = this.project(event.lane, event.at - run.distance);
       if (event.kind === 'shot') {
-        const target = this.project(event.lane, (event.beamEnd ?? event.at) - run.distance);
-        g.lineStyle(9, 0x68f5e8, .20 * (1 - age / 120))
-          .lineBetween(p.x + 27, p.y - 69, target.x, target.y - 23 * target.size);
-        g.lineStyle(2, 0xd0fff3, 1 - age / 120)
-          .lineBetween(p.x + 27, p.y - 69, target.x, target.y - 23 * target.size);
+        const target = this.project(event.targetLane ?? event.lane, (event.beamEnd ?? event.at) - run.distance);
+        const t = Math.min(1, age/150);
+        const x = Phaser.Math.Linear(p.x,target.x,t);
+        const y = Phaser.Math.Linear(p.y-38,target.y-23*target.size,t);
+        const prev = Math.max(0,t-.20);
+        g.lineStyle(5,0x6bfff7,.38).lineBetween(
+          Phaser.Math.Linear(p.x,target.x,prev),Phaser.Math.Linear(p.y-38,target.y-23*target.size,prev),x,y);
+        g.fillStyle(0xf4fff9).fillCircle(x,y,2.5);
         continue;
       }
       const color = effectColors[event.kind as keyof typeof effectColors];

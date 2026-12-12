@@ -9,7 +9,8 @@ export const FORMS = [
 ] as const;
 
 export const BLASTERS = ['Pulse', 'Surge', 'Nova', 'Eclipse'];
-export type Kind = 'gun' | 'coin' | 'food' | 'cell' | 'crate' | 'drone' | 'barrier';
+export const MAX_SQUAD = 9;
+export type Kind = 'recruit' | 'double' | 'boss' | 'gun' | 'coin' | 'food' | 'cell' | 'crate' | 'drone' | 'barrier';
 export type RoadItem = {
   at: number;
   lane: number;
@@ -21,7 +22,7 @@ export type RoadItem = {
 export type Profile = { coins: number; blaster: number; armor: number; best: number; muted: boolean };
 type Upgrade = 'blaster' | 'armor';
 type EventKind = 'coin' | 'energy' | 'hit' | 'shot' | 'break' | 'form' | 'sector' | 'win' | 'lose';
-export type RunEvent = { kind: EventKind; lane: number; at: number; message?: string; beamEnd?: number };
+export type RunEvent = { kind: EventKind; lane: number; at: number; message?: string; beamEnd?: number; quiet?: boolean; targetLane?: number };
 const costs: Record<Upgrade, number[]> = { blaster: [8, 16], armor: [7, 14] };
 const saveKey = 'dustline-profile-v1';
 
@@ -51,32 +52,49 @@ function sectorAt(distance: number) {
 
 function makeRoad() {
   const road: RoadItem[] = [];
-  function add(at: number, lane: number, kind: Kind) {
-    const hp = kind === 'gun' ? 3 + sectorAt(at) * 2 : kind === 'crate' ? 1 : kind === 'drone' ? 2 + sectorAt(at) * 2 : 0;
+  function add(at: number, lane: number, kind: Kind, hp = 0) {
     road.push({ at, lane, kind, hp, maxHp: hp, passed: false });
   }
 
-  add(15, 0, 'food');
-  add(25, 0, 'coin');
-  add(32, 0, 'food');
-  // Each wave leaves a clear route. Extra drones join as the current speeds up.
-  const route = [0, -1, 1, 0, 1, -1, 0, -1, 1];
+  add(13, 0, 'food');
+  add(24, 0, 'recruit');
+  add(35, 0, 'gun', 3);
+  add(45, 0, 'coin');
+  const routes = [0, -1, 1, 0, 1, -1, 0, -1, 1];
   let wave = 0;
-  for (let at = 58; at < FINISH - 4; at += [32, 26, 21][sectorAt(at)]) {
+  for (let at = 57; at <= 507; at += [27, 23, 19][sectorAt(at)]) {
     const sector = sectorAt(at);
-    const safe = route[wave % route.length];
-    const sides = [-1, 0, 1].filter(lane => lane !== safe);
-    if (wave % 2) sides.reverse();
-    add(at, sides[0], 'drone');
-    if (sector === 2 || (sector === 1 && wave % 2)) {
-      add(at, sides[1], wave % 4 === 1 ? 'barrier' : 'drone');
-    } else if (wave % 3 === 2) add(at, sides[1], 'crate');
-    if (wave % 4 === 0) add(at, safe, 'gun');
-    else add(at - 6, safe, wave % 3 === 2 ? 'cell' : 'food');
-    add(at + 3, safe, 'coin');
+    const safe = routes[wave % routes.length];
+    const enemies = [-1, 0, 1].filter(lane => lane !== safe);
+    for (let row = 0; row < 2 + sector; row++) {
+      const lane = enemies[(row + wave) % enemies.length];
+      add(at + row * 4, lane + (row % 2 ? .13 : -.13) * -lane, 'drone', 2 + sector * 2);
+      if (sector > 0) add(at + row * 4 + 1, enemies[(row + wave + 1) % enemies.length], 'drone', 2 + sector * 2);
+    }
+    if (wave % 5 === 1) add(at - 3, safe, 'double');
+    else if (wave % 5 === 3) add(at - 3, safe, 'gun', 3 + sector * 2);
+    else if (wave % 5 === 0) add(at - 3, safe, 'recruit');
+    else add(at - 3, safe, wave % 2 ? 'cell' : 'food');
+    if (wave % 3 === 0) add(at + 3, safe, 'coin');
     wave++;
   }
+  add(521, 0, 'cell');
+  add(577, 0, 'boss', 220);
   return road.sort((left, right) => left.at - right.at);
+}
+
+export function formation(position: number, count: number) {
+  const members: { lane: number; row: number }[] = [];
+  for (let index = 0; index < count; index++) {
+    const row = Math.floor(index / 3);
+    const columns = Math.min(3, count - row * 3);
+    const column = index % 3;
+    const gap = .30;
+    const half = (columns - 1) * gap / 2;
+    const center = Math.max(-1.18 + half, Math.min(1.18 - half, position));
+    members.push({ lane: center + column * gap - half, row });
+  }
+  return members;
 }
 
 export function itemLane(item: RoadItem, time: number) {
@@ -92,9 +110,14 @@ export class Run {
   lane = 0;
   energy = 18;
   coins = 0;
-  firing = false;
   direction = 0;
   weapon = 0;
+  squad = 1;
+  kills = 0;
+  bossLane = 0;
+  bossTimer = 0;
+  get boss() { return this.road.find(item => item.kind === 'boss')!; }
+  get fightingBoss() { return !this.boss.passed && this.distance >= 530; }
   get damage() { return 1 + this.profile.blaster + this.weapon; }
 
   private cooldown = 0;
@@ -125,20 +148,26 @@ export class Run {
     const previousSector = this.sector;
     const previousForm = this.formIndex;
     this.time += dt;
-    this.distance = Math.min(FINISH, this.distance + this.speed * dt);
+    if (!this.fightingBoss) {
+      this.distance = Math.min(this.boss.passed ? FINISH : 530, this.distance + this.speed * dt);
+    }
     if (this.direction) this.steer(this.position + this.direction * 3 * dt);
     const gap = this.lane - this.position;
     this.position += Math.sign(gap) * Math.min(Math.abs(gap), this.form.agility * dt);
     this.cooldown = Math.max(0, this.cooldown - dt);
     this.damageCooldown = Math.max(0, this.damageCooldown - dt);
 
-    if (this.firing && this.cooldown === 0) this.fire();
+    if (this.cooldown === 0) this.fire();
+    if (this.fightingBoss) this.attackBoss(dt);
     for (const item of this.road) {
       if (item.at > this.distance) break;
       if (item.passed) continue;
       item.passed = true;
-      const radius = item.kind === 'drone' || item.kind === 'barrier' ? 0.51 : 0.43;
-      if (Math.abs(itemLane(item, this.time) - this.position) < radius) this.collectOrHit(item);
+      const contactLane = itemLane(item, this.time);
+      const contact = item.kind === 'drone'
+        ? formation(this.position, this.squad).some(member => Math.abs(contactLane - member.lane) < .25)
+        : Math.abs(contactLane - this.position) < .43;
+      if (contact) this.collectOrHit(item);
     }
 
     if (this.formIndex !== previousForm) {
@@ -147,10 +176,21 @@ export class Run {
     if (this.sector !== previousSector) this.emit('sector', SECTORS[this.sector] + ' · Speed increased');
     if (this.energy <= 0 || this.distance >= FINISH) {
       this.state = this.energy <= 0 ? 'lost' : 'won';
-      this.firing = false;
       this.profile.best = Math.max(this.profile.best, Math.floor(this.distance));
       saveProfile(this.profile);
       this.emit(this.state === 'won' ? 'win' : 'lose');
+    }
+  }
+
+  private attackBoss(dt: number) {
+    if (this.bossTimer <= 0) {
+      this.bossLane = this.position;
+      this.bossTimer = 1.65;
+      this.emit('sector', 'Leviathan attack incoming · dodge!');
+    }
+    this.bossTimer -= dt;
+    if (this.bossTimer <= 0 && Math.abs(this.position - this.bossLane) < .42) {
+      this.takeDamage(18);
     }
   }
 
@@ -158,16 +198,20 @@ export class Run {
     const tier = this.profile.blaster;
     this.cooldown = [0.29, 0.24, 0.18][tier] / (1 + this.weapon * 0.25);
     const range = 83 + tier * 5 + this.weapon * 3;
-    const target = this.road.find(item =>
-      !item.passed && item.at >= this.distance && item.at <= this.distance + range &&
-      (item.hp > 0 || item.kind === 'barrier') && Math.abs(this.position - item.lane) < 0.35
-    );
-    this.onEvent({ kind: 'shot', lane: this.position, at: this.distance, beamEnd: target?.at ?? this.distance + range });
-    if (!target || target.kind === 'barrier') return;
-    if (target.kind === 'gun') {
-      target.hp--;
-      if (target.hp === 0) {
-        target.passed = true;
+    formation(this.position, this.squad).forEach((member, index) => {
+      const target = this.road.find(item =>
+        !item.passed && item.at >= this.distance && item.at <= this.distance + range &&
+        (item.hp > 0 || item.kind === 'barrier') &&
+        (item.kind === 'boss' ? this.fightingBoss : Math.abs(member.lane - item.lane) < .36)
+      );
+      this.onEvent({ kind: 'shot', lane: member.lane, at: this.distance - member.row * 4,
+        beamEnd: target?.at ?? this.distance + range, quiet: index > 0, targetLane: target?.lane });
+      if (!target || target.kind === 'barrier') return;
+      target.hp -= target.kind === 'gun' ? 1 : this.damage;
+      if (target.hp > 0) return;
+      target.hp = 0;
+      target.passed = true;
+      if (target.kind === 'gun') {
         this.weapon++;
         this.emit('form', BLASTERS[this.weapon] + ' unlocked · ' + this.damage + ' damage');
         if (this.weapon === BLASTERS.length - 1) {
@@ -175,18 +219,38 @@ export class Run {
             if (item.kind === 'gun' && !item.passed) { item.kind = 'cell'; item.hp = 0; }
           }
         }
+      } else {
+        this.kills++;
+        if (target.kind === 'boss' || this.kills % 4 === 0) {
+          const reward = target.kind === 'boss' ? 10 : 1;
+          this.coins += reward;
+          this.profile.coins += reward;
+          saveProfile(this.profile);
+          this.emit('coin', '+' + reward + ' coins');
+        }
+        this.onEvent({ kind: 'break', lane: target.lane, at: target.at });
+        if (target.kind === 'boss') this.emit('form', 'Leviathan defeated!');
       }
-      return;
-    }
-    target.hp -= this.damage;
-    if (target.hp <= 0) {
-      target.passed = true;
-      this.onEvent({ kind: 'break', lane: target.lane, at: target.at });
-    }
+    });
+  }
+
+  private takeDamage(base: number) {
+    if (this.damageCooldown > 0) return;
+    this.damageCooldown = .48;
+    const damage = Math.min(this.energy, Math.max(2, base - this.profile.armor * 3 - this.form.armor));
+    this.energy -= damage;
+    if (this.squad > 1) this.squad--;
+    this.emit('hit', '−' + damage + ' energy');
   }
 
   private collectOrHit(item: RoadItem) {
     if (item.kind === 'gun') return;
+    if (item.kind === 'recruit' || item.kind === 'double') {
+      const previous = this.squad;
+      this.squad = Math.min(MAX_SQUAD, item.kind === 'double' ? this.squad * 2 : this.squad + 2);
+      this.emit('form', this.squad === previous ? 'Squad full' : '+' + (this.squad - previous) + ' divers recruited');
+      return;
+    }
     if (item.kind === 'coin') {
       this.coins++;
       this.profile.coins++;
@@ -200,12 +264,7 @@ export class Run {
       this.emit('energy', gain ? '+' + gain + ' energy' : 'Energy full');
       return;
     }
-    if (this.damageCooldown > 0) return;
-    this.damageCooldown = 0.48;
-    const base = item.kind === 'barrier' ? 14 : item.kind === 'drone' ? 12 : 8;
-    const damage = Math.min(this.energy, Math.max(2, base - this.profile.armor * 3 - this.form.armor));
-    this.energy -= damage;
-    this.emit('hit', '−' + damage + ' energy');
+    this.takeDamage(item.kind === 'barrier' ? 14 : item.kind === 'drone' ? 12 : 8);
   }
 
   private emit(kind: EventKind, message?: string) {
