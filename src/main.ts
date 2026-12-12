@@ -13,8 +13,8 @@ const nodes = {
   distanceBar: element('distance-bar'), notice: element('notice'), menu: element('menu'),
   kicker: element('menu-kicker'), title: element('menu-title'), copy: element('menu-copy'),
   record: element('menu-record'), controls: element('controls'), shop: element('shop'),
-  shopCoins: element('shop-coins'), weapon: element('weapon'),
-  fire: element<HTMLButtonElement>('fire'), primary: element<HTMLButtonElement>('primary'),
+  shopCoins: element('shop-coins'), weapon: element('weapon'), squad: element('squad'), kills: element('kills'),
+  primary: element<HTMLButtonElement>('primary'),
   pause: element<HTMLButtonElement>('pause'), sound: element<HTMLButtonElement>('sound'),
   garage: element<HTMLButtonElement>('garage'), closeShop: element<HTMLButtonElement>('close-shop'),
   buyBlaster: element<HTMLButtonElement>('buy-blaster'), buyArmor: element<HTMLButtonElement>('buy-armor'),
@@ -29,8 +29,6 @@ let resumeAfterShop = false;
 let noticeUntil = 0;
 let majorNoticeUntil = 0;
 let steeringPointer: number | null = null;
-let firePointer: number | null = null;
-let spaceDown = false;
 
 const scene = new RoadScene(() => run, () => {
   nodes.primary.disabled = false;
@@ -63,8 +61,10 @@ function renderHud() {
   text(nodes.meters, String(Math.floor(run.distance)));
   nodes.energyBar.style.transform = 'scaleX(' + run.energy / MAX_ENERGY + ')';
   nodes.distanceBar.style.transform = 'scaleX(' + run.distance / FINISH + ')';
+  text(nodes.squad, String(run.squad));
+  text(nodes.kills, String(run.kills));
   text(nodes.weapon, BLASTERS[run.weapon] + ' · ' + run.damage + ' DMG');
-  nodes.fire.classList.toggle('active', run.firing);
+
   if (!nodes.notice.hidden && performance.now() > noticeUntil) nodes.notice.hidden = true;
 }
 
@@ -85,16 +85,16 @@ function renderMenu() {
   if (state === 'ready') {
     nodes.kicker.textContent = '600 M · 3 SECTORS';
     nodes.title.textContent = 'Ride the Rift.';
-    nodes.copy.textContent = 'Drag sideways to steer and fire. Hit each blaster icon until its counter reaches zero.';
+    nodes.copy.textContent = 'Drag sideways to lead your squad. Recruit divers, unlock blasters and defeat the Leviathan.';
     nodes.primary.textContent = 'Start run';
   } else if (state === 'paused') {
     nodes.kicker.textContent = SECTORS[run.sector] + ' · ' + Math.floor(run.distance) + ' m';
     nodes.title.textContent = 'Run paused';
-    nodes.copy.textContent = 'Resume the road or spend your coins in the garage.';
+    nodes.copy.textContent = 'Resume the expedition or spend your coins in the garage.';
     nodes.primary.textContent = 'Resume run';
   } else if (state === 'won' || state === 'lost') {
     nodes.kicker.textContent = Math.floor(run.distance) + ' M · +' + run.coins + ' COINS';
-    nodes.title.textContent = state === 'won' ? 'Rift crossed.' : 'Energy depleted.';
+    nodes.title.textContent = state === 'won' ? 'Leviathan defeated.' : 'Energy depleted.';
     nodes.copy.textContent = 'Your coins are ready to spend in the garage.';
     nodes.primary.textContent = 'Run again';
   }
@@ -135,7 +135,7 @@ function feedback(event: RunEvent) {
     if (major) majorNoticeUntil = noticeUntil;
   }
   switch (event.kind) {
-    case 'shot': tone(440, 96, .09, .045, 0, 'triangle'); break;
+    case 'shot': if (!event.quiet) tone(440, 96, .09, .045, 0, 'triangle'); break;
     case 'break': tone(176, 60, .2, .09, 0, 'triangle'); break;
     case 'hit': tone(115, 45, .28, .18, 0, 'triangle'); break;
     case 'energy': tone(460, 900, .21, .12); break;
@@ -155,9 +155,7 @@ function feedback(event: RunEvent) {
 }
 
 function resetInput() {
-  spaceDown = false;
-  steeringPointer = firePointer = null;
-  run.firing = false;
+  steeringPointer = null;
   run.direction = 0;
   held.clear();
 }
@@ -230,7 +228,6 @@ canvas.onpointerdown = event => {
   steeringPointer = event.pointerId;
   canvas.setPointerCapture(event.pointerId);
   lastX = event.clientX;
-  run.firing = true;
 };
 canvas.onpointermove = event => {
   if (event.pointerId !== steeringPointer) return;
@@ -241,7 +238,6 @@ canvas.onpointermove = event => {
 function releaseDrag(event: PointerEvent) {
   if (event.pointerId !== steeringPointer) return;
   steeringPointer = null;
-  run.firing = spaceDown || firePointer !== null;
 }
 canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = releaseDrag;
 
@@ -250,20 +246,6 @@ function updateDirection() {
   const right = held.has('ArrowRight') || held.has('KeyD');
   run.direction = Number(right) - Number(left);
 }
-
-nodes.fire.onpointerdown = event => {
-  if (firePointer !== null || event.button !== 0 || run.state !== 'playing') return;
-  unlockSound();
-  firePointer = event.pointerId;
-  nodes.fire.setPointerCapture(event.pointerId);
-  run.firing = true;
-};
-function endFire(event: PointerEvent) {
-  if (event.pointerId !== firePointer) return;
-  firePointer = null;
-  run.firing = spaceDown || steeringPointer !== null;
-}
-nodes.fire.onpointerup = nodes.fire.onpointercancel = nodes.fire.onlostpointercapture = endFire;
 
 window.addEventListener('keydown', event => {
   if (event.code === 'Escape' && !event.repeat) {
@@ -277,17 +259,11 @@ window.addEventListener('keydown', event => {
     event.preventDefault();
     held.add(event.code);
     updateDirection();
-  } else if (event.code === 'Space') {
-    event.preventDefault();
-    spaceDown = true;
-    run.firing = true;
+
   }
 });
 window.addEventListener('keyup', event => {
   if (held.delete(event.code)) updateDirection();
-  if (event.code !== 'Space') return;
-  spaceDown = false;
-  run.firing = firePointer !== null || steeringPointer !== null;
 });
 window.addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
