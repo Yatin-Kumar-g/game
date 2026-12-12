@@ -14,7 +14,7 @@
       <div class="top-actions"><button id="sound" type="button" aria-pressed="false">Sound on</button><button id="garage" type="button">Garage</button></div>
     </header>
     <section class="dash" aria-label="Run stats">
-      <div class="metric"><span>SECTOR</span><strong id="sector">Outskirts</strong></div>
+      <div class="metric"><span>SECTOR</span><strong id="sector">Pearl Bay</strong></div>
       <div class="metric energy"><span>ENERGY <b id="form">Runner</b></span><strong id="energy">18 / 80</strong><div class="track"><i id="energy-bar"></i><em></em><em></em></div></div>
       <div class="metric wallet"><span>COINS</span><strong id="coins">0</strong></div>
       <div class="metric distance"><span>FINISH</span><strong><b id="meters">0</b> <small>/ 600 m</small></strong><div class="track"><i id="distance-bar"></i></div></div>
@@ -24,18 +24,14 @@
       <div id="notice" class="notice" role="status" hidden></div>
       <button id="pause" class="pause" type="button" aria-label="Pause run" hidden><span aria-hidden="true"></span></button>
       <div id="controls" class="controls" hidden>
-        <div id="joystick" class="joystick" role="group" aria-label="Steering controls">
-          <button type="button" data-steer="-1" aria-label="Move left">‹</button>
-          <span id="knob" aria-hidden="true"></span>
-          <button type="button" data-steer="1" aria-label="Move right">›</button>
-        </div>
+        <span id="weapon"></span>
         <button id="fire" type="button" class="fire">Fire<span>Hold</span></button>
       </div>
       <div id="menu" class="overlay">
         <div class="card">
           <p id="menu-kicker" class="kicker">600 M · 3 SECTORS</p>
-          <h2 id="menu-title">Cross the Divide.</h2>
-          <p id="menu-copy">Grab energy to evolve. Dodge barriers and blast your way through the scrapyard.</p>
+          <h2 id="menu-title">Ride the Rift.</h2>
+          <p id="menu-copy">Drag sideways to steer and fire. Hit each blaster icon until its counter reaches zero.</p>
           <button id="primary" class="primary" type="button" disabled>Loading road…</button>
           <p id="menu-record" class="record"></p>
         </div>

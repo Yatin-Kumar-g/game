@@ -1,14 +1,15 @@
 export const FINISH = 600;
 export const SIGHT = 125;
 export const MAX_ENERGY = 80;
-export const SECTORS = ['Outskirts', 'Scrapyard', 'The Divide'];
+export const SECTORS = ['Pearl Bay', 'Star Reef', 'The Rift'];
 export const FORMS = [
   { name: 'Runner', energy: 0, agility: 5.5, armor: 0, color: 0x40d7ca },
   { name: 'Scout', energy: 25, agility: 7.2, armor: 0, color: 0xf2b44f },
   { name: 'Vanguard', energy: 52, agility: 7.2, armor: 3, color: 0xb994ff },
 ] as const;
 
-export type Kind = 'coin' | 'food' | 'cell' | 'crate' | 'drone' | 'barrier';
+export const BLASTERS = ['Pulse', 'Surge', 'Nova', 'Eclipse'];
+export type Kind = 'gun' | 'coin' | 'food' | 'cell' | 'crate' | 'drone' | 'barrier';
 export type RoadItem = {
   at: number;
   lane: number;
@@ -51,24 +52,30 @@ function sectorAt(distance: number) {
 function makeRoad() {
   const road: RoadItem[] = [];
   function add(at: number, lane: number, kind: Kind) {
-    const hp = kind === 'crate' ? 1 : kind === 'drone' ? 3 : 0;
+    const hp = kind === 'gun' ? 3 + sectorAt(at) * 2 : kind === 'crate' ? 1 : kind === 'drone' ? 2 + sectorAt(at) * 2 : 0;
     road.push({ at, lane, kind, hp, maxHp: hp, passed: false });
   }
 
   add(15, 0, 'food');
   add(25, 0, 'coin');
   add(32, 0, 'food');
-  const safeLanes = [0, -1, 0, 1, 0, 1, -1, 0, -1, 1, 0, 1, 0, -1, 1, 0, 1, -1];
-  safeLanes.forEach((safe, index) => {
-    const distance = 54 + index * 30;
-    const [first, second] = [-1, 0, 1].filter(lane => lane !== safe);
-    const sector = sectorAt(distance);
-    add(distance - 12, safe, 'coin');
-    add(distance - 7, safe, index % 3 === 2 ? 'cell' : 'food');
-    add(distance, index % 2 ? first : second, sector === 0 || index % 3 === 0 ? 'crate' : 'drone');
-    if (index > 0) add(distance, index % 2 ? second : first, index % 3 === 0 ? 'crate' : 'barrier');
-    if (index % 2 === 0) add(distance + 8, safe, 'coin');
-  });
+  // Each wave leaves a clear route. Extra drones join as the current speeds up.
+  const route = [0, -1, 1, 0, 1, -1, 0, -1, 1];
+  let wave = 0;
+  for (let at = 58; at < FINISH - 4; at += [32, 26, 21][sectorAt(at)]) {
+    const sector = sectorAt(at);
+    const safe = route[wave % route.length];
+    const sides = [-1, 0, 1].filter(lane => lane !== safe);
+    if (wave % 2) sides.reverse();
+    add(at, sides[0], 'drone');
+    if (sector === 2 || (sector === 1 && wave % 2)) {
+      add(at, sides[1], wave % 4 === 1 ? 'barrier' : 'drone');
+    } else if (wave % 3 === 2) add(at, sides[1], 'crate');
+    if (wave % 4 === 0) add(at, safe, 'gun');
+    else add(at - 6, safe, wave % 3 === 2 ? 'cell' : 'food');
+    add(at + 3, safe, 'coin');
+    wave++;
+  }
   return road.sort((left, right) => left.at - right.at);
 }
 
@@ -86,6 +93,10 @@ export class Run {
   energy = 18;
   coins = 0;
   firing = false;
+  direction = 0;
+  weapon = 0;
+  get damage() { return 1 + this.profile.blaster + this.weapon; }
+
   private cooldown = 0;
   private damageCooldown = 0;
 
@@ -115,6 +126,7 @@ export class Run {
     const previousForm = this.formIndex;
     this.time += dt;
     this.distance = Math.min(FINISH, this.distance + this.speed * dt);
+    if (this.direction) this.steer(this.position + this.direction * 3 * dt);
     const gap = this.lane - this.position;
     this.position += Math.sign(gap) * Math.min(Math.abs(gap), this.form.agility * dt);
     this.cooldown = Math.max(0, this.cooldown - dt);
@@ -125,7 +137,8 @@ export class Run {
       if (item.at > this.distance) break;
       if (item.passed) continue;
       item.passed = true;
-      if (Math.abs(itemLane(item, this.time) - this.position) < 0.43) this.collectOrHit(item);
+      const radius = item.kind === 'drone' || item.kind === 'barrier' ? 0.51 : 0.43;
+      if (Math.abs(itemLane(item, this.time) - this.position) < radius) this.collectOrHit(item);
     }
 
     if (this.formIndex !== previousForm) {
@@ -143,15 +156,29 @@ export class Run {
 
   private fire() {
     const tier = this.profile.blaster;
-    this.cooldown = [0.29, 0.24, 0.18][tier];
-    const range = [55, 68, 82][tier];
+    this.cooldown = [0.29, 0.24, 0.18][tier] / (1 + this.weapon * 0.25);
+    const range = 83 + tier * 5 + this.weapon * 3;
     const target = this.road.find(item =>
       !item.passed && item.at >= this.distance && item.at <= this.distance + range &&
       (item.hp > 0 || item.kind === 'barrier') && Math.abs(this.position - item.lane) < 0.35
     );
     this.onEvent({ kind: 'shot', lane: this.position, at: this.distance, beamEnd: target?.at ?? this.distance + range });
     if (!target || target.kind === 'barrier') return;
-    target.hp -= tier + 1;
+    if (target.kind === 'gun') {
+      target.hp--;
+      if (target.hp === 0) {
+        target.passed = true;
+        this.weapon++;
+        this.emit('form', BLASTERS[this.weapon] + ' unlocked · ' + this.damage + ' damage');
+        if (this.weapon === BLASTERS.length - 1) {
+          for (const item of this.road) {
+            if (item.kind === 'gun' && !item.passed) { item.kind = 'cell'; item.hp = 0; }
+          }
+        }
+      }
+      return;
+    }
+    target.hp -= this.damage;
     if (target.hp <= 0) {
       target.passed = true;
       this.onEvent({ kind: 'break', lane: target.lane, at: target.at });
@@ -159,6 +186,7 @@ export class Run {
   }
 
   private collectOrHit(item: RoadItem) {
+    if (item.kind === 'gun') return;
     if (item.kind === 'coin') {
       this.coins++;
       this.profile.coins++;
