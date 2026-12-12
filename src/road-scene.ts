@@ -1,3 +1,4 @@
+import { drawDiver } from './diver';
 import Phaser from 'phaser';
 import { FINISH, itemLane, Run, SIGHT, type RoadItem, type RunEvent } from './game';
 
@@ -13,6 +14,9 @@ export class RoadScene extends Phaser.Scene {
   private width = 960;
   private effects: Effect[] = [];
   private clock = 0;
+  private labels: Phaser.GameObjects.Text[] = [];
+  private used = 0;
+  private turn = 0;
 
   constructor(private getRun: () => Run, private onReady: () => void) { super('road'); }
 
@@ -36,7 +40,9 @@ export class RoadScene extends Phaser.Scene {
     this.art.setScale(ratio).clear();
     this.landscape(run);
     this.road(run);
+    this.used = 0;
     this.drawNear(run);
+    for (let i = this.used; i < this.labels.length; i++) this.labels[i].setVisible(false);
     this.drawEffects(run);
   }
 
@@ -60,41 +66,39 @@ export class RoadScene extends Phaser.Scene {
   private landscape(run: Run) {
     const g = this.art;
     const width = this.width;
-    const palette = [
-      { top: 0x5d654f, glow: 0xf1bf77, far: 0x9e8363, near: 0x715749, ground: 0x775b43 },
-      { top: 0x57566b, glow: 0xe6a585, far: 0x8b6a6d, near: 0x654652, ground: 0x6d5049 },
-      { top: 0x313e57, glow: 0xc7868b, far: 0x68566d, near: 0x4f3b56, ground: 0x584853 },
-    ][run.sector];
-    for (let y = 0; y < HORIZON + 23; y += 3) {
-      const c = Phaser.Display.Color.Interpolate.ColorWithColor(
-        Phaser.Display.Color.ValueToColor(palette.top), Phaser.Display.Color.ValueToColor(palette.glow), HORIZON + 23, y);
-      g.fillStyle(Phaser.Display.Color.GetColor(c.r, c.g, c.b)).fillRect(0, y, width, 4);
+    const sky = [0x465ccb, 0x6539aa, 0x221553][run.sector];
+    const sea = [0x087cac, 0x12599e, 0x27367d][run.sector];
+    g.fillStyle(sky).fillRect(0,0,width,HEIGHT);
+    for (let i = 0; i < 36; i++) {
+      g.fillStyle(0x86e2f4, i / 44).fillRect(0,i*5,width,5);
     }
-    g.fillStyle(palette.glow, 0.18).fillCircle(width * 0.74, 88, 66);
-    g.fillStyle(0xffd59b, 0.88).fillCircle(width * 0.74, 88, 38);
-    this.polygon(palette.far, [0, 169, width * .10, 116, width * .18, 123, width * .30, 169, width * .43, 142,
-      width * .52, 169, width * .62, 140, width * .75, 153, width * .86, 104, width * .95, 122, width, 142, width, 204, 0, 204]);
-    this.polygon(palette.near, [0, 131, width * .093, 137, width * .12, 166, width * .24, 171, width * .36, 204,
-      0, 231]);
-    this.polygon(palette.near, [width, 129, width * .90, 132, width * .86, 162, width * .76, 166, width * .61, 204, width, 241]);
-    g.fillStyle(palette.ground).fillRect(0, HORIZON + 16, width, HEIGHT);
-    for (let index = 0; index < 32; index++) {
-      const d = ((index * 7.1 - run.distance) % SIGHT + SIGHT) % SIGHT;
-      const side = index % 2 === 0 ? -1 : 1;
-      const p = this.project(side * (1.64 + (index % 8) * 0.33), d);
-      g.fillStyle(palette.near, .48).fillEllipse(p.x, p.y + 15, p.size * (28 + index % 4 * 18), p.size * 8);
+    g.fillStyle(0xffd7ac,.18).fillCircle(width*.68,108,56);
+    g.fillStyle(0xffddbb).fillCircle(width*.68,108,38);
+    for (const side of [-1,1]) {
+      for (let i = 0; i < 7; i++) {
+        const x = width * (.5 + side * (.23 + i * .05));
+        const h = 32 + 42 * Math.abs(Math.cos(i * 4 + side));
+        this.polygon(0x384991,[x-28,HORIZON,x-6,HORIZON-h,x+20,HORIZON]);
+        this.polygon(0x7784db,[x-6,HORIZON-h,x+20,HORIZON,x+4,HORIZON]);
+      }
     }
+    g.fillStyle(sea).fillRect(0,HORIZON,width,HEIGHT);
+    for (let i = 0; i < 100; i++) {
+      const depth = ((i * 13.37 - run.distance) % 140 + 140) % 140 - 15;
+      const p = this.project(0,depth);
+      const x = (i * 173.1 + Math.sin(run.time + i) * 7) % width;
+      g.fillStyle(0x76fff2,.14 + .2 * Math.sin(i)**2)
+        .fillEllipse(x,p.y, (25 + i%6*14)*p.size, 3*p.size);
+    }
+    g.lineStyle(2,0xafffff,.8).lineBetween(0,HORIZON,width,HORIZON);
   }
 
   private road(run: Run) {
     const g = this.art;
-    const width = this.width;
-    this.polygon(0xc38e59, [width / 2 - 35, HORIZON, width / 2 + 35, HORIZON, width + 88, HEIGHT, -88, HEIGHT]);
-    this.polygon(0x303637, [width / 2 - 30, HORIZON, width / 2 + 30, HORIZON, width + 62, HEIGHT, -62, HEIGHT]);
-    for (const lane of [-1.47, 1.47]) {
-      const a = this.project(lane, SIGHT);
-      const b = this.project(lane, -14);
-      g.lineStyle(2, 0xd7ae6d, .78).lineBetween(a.x, a.y, b.x, b.y);
+    for (const lane of [-1.5, 1.5]) {
+      const a = this.project(lane,SIGHT);
+      const b = this.project(lane,-15);
+      g.lineStyle(4,0x83ffff,.55).lineBetween(a.x,a.y,b.x,b.y);
     }
     for (const lane of [-.5, .5]) {
       for (let mark = -1; mark < 12; mark++) {
@@ -102,7 +106,7 @@ export class RoadScene extends Phaser.Scene {
         if (depth < -15 || depth > SIGHT) continue;
         const a = this.project(lane, depth);
         const b = this.project(lane, depth + 5);
-        g.lineStyle(Math.max(1, 4 * a.size), 0xeac68c, .57).lineBetween(a.x, a.y, b.x, b.y);
+        g.lineStyle(Math.max(1, 4 * a.size), 0x93ffff, .57).lineBetween(a.x, a.y, b.x, b.y);
       }
     }
     for (const distance of [180, 360, FINISH]) {
@@ -122,8 +126,8 @@ export class RoadScene extends Phaser.Scene {
       if (depth < -5 || depth > SIGHT) continue;
       for (const lane of [-1.64, 1.64]) {
         const p = this.project(lane, depth);
-        g.fillStyle(0x3a362c).fillRect(p.x - 3 * p.size, p.y - 27 * p.size, 6 * p.size, 29 * p.size);
-        g.fillStyle(0xefd393).fillRect(p.x - 3 * p.size, p.y - 26 * p.size, 6 * p.size, 8 * p.size);
+        g.fillStyle(0x174774).fillRect(p.x - 3 * p.size, p.y - 27 * p.size, 6 * p.size, 29 * p.size);
+        g.fillStyle(0x72fcf1).fillRect(p.x - 3 * p.size, p.y - 26 * p.size, 6 * p.size, 8 * p.size);
       }
     }
   }
@@ -144,6 +148,22 @@ export class RoadScene extends Phaser.Scene {
   private item(item: RoadItem, x: number, y: number, s: number, time: number) {
     const g = this.art;
     const bob = Math.sin(time * 5 + item.at) * 5 * s;
+    if (item.kind === 'gun') {
+      const radius = 14 + 19 * s;
+      const cy = y - radius - 10*s + bob;
+      g.fillStyle(0x072546).fillCircle(x,cy,radius);
+      g.lineStyle(2,0xffce64).strokeCircle(x,cy,radius);
+      const unit = radius / 16;
+      g.fillStyle(0xffce64).fillRect(x-9*unit,cy-9*unit,18*unit,5*unit)
+        .fillRect(x-7*unit,cy-5*unit,5*unit,6*unit);
+      const label = this.labels[this.used] ?? this.add.text(0,0,'',{
+        fontFamily:'Arial',fontStyle:'bold',color:'#ffffff'
+      }).setOrigin(.5);
+      this.labels[this.used++] = label;
+      label.setVisible(true).setText(String(item.hp)).setFontSize(Math.max(13,radius*.78*this.art.scaleX))
+        .setPosition(x*this.art.scaleX,(cy+radius*.43)*this.art.scaleY);
+      return;
+    }
     if (item.kind === 'coin' || item.kind === 'food' || item.kind === 'cell') {
       const color = { coin: 0xffc85c, food: 0x8af6a1, cell: 0x72e5ff }[item.kind];
       g.fillStyle(0x101618, .35).fillEllipse(x, y + 2 * s, 33 * s, 9 * s);
@@ -181,42 +201,18 @@ export class RoadScene extends Phaser.Scene {
       g.fillStyle(0x7d7887).fillRoundedRect(x - 23 * s, y - 17 * s, 46 * s, 34 * s, 7 * s);
       g.fillStyle(0x263035).fillRoundedRect(x - 17 * s, y - 8 * s, 34 * s, 15 * s, 4 * s);
       for (let i = 0; i < item.maxHp; i++) {
-        g.fillStyle(i < item.hp ? 0xff775d : 0x6a474b).fillRect(x + (-12 + 9 * i) * s, y - 3 * s, 6 * s, 5 * s);
+        g.fillStyle(i < item.hp ? 0xff775d : 0x6a474b).fillRect(x + (i * 6 - item.maxHp * 3) * s, y - 3 * s, 5 * s, 5 * s);
       }
     }
   }
 
   private runner(x: number, y: number, s: number, run: Run) {
     const g = this.art;
-    const stride = Math.sin(run.time * 17) * 7;
-    const bounce = Math.abs(stride) * .47;
-    const form = run.formIndex;
-    const color = run.form.color;
-    g.fillStyle(0x111618, .65).fillEllipse(x, y + 2 * s, 64 * s, 17 * s);
-    if (form > 0) g.lineStyle(2, color, .77).strokeEllipse(x, y, 66 * s, 17 * s);
-    for (const side of [-1, 1]) {
-      const step = stride * side;
-      const leg = x + side * 11 * s;
-      g.fillStyle(0x222b30).fillRoundedRect(leg - 6 * s, y - (28 + step) * s, 12 * s, 26 * s, 4 * s);
-      g.fillStyle(0x12191d).fillRoundedRect(leg - 7 * s, y - (8 + step) * s, 15 * s, 10 * s, 3 * s);
-    }
-    y -= bounce * s;
-    if (form > 0) this.polygon(color, [x - 14 * s, y - 55 * s, x + 13 * s, y - 59 * s, x + 21 * s, y - 23 * s, x - 13 * s, y - 18 * s], .48);
-    g.fillStyle(0x202a32).fillRoundedRect(x - 28 * s, y - 61 * s, 15 * s, 27 * s, 5 * s)
-      .fillRoundedRect(x + 12 * s, y - 62 * s, 16 * s, 24 * s, 5 * s);
-    g.fillStyle(color).fillRoundedRect(x - 20 * s, y - 65 * s, 40 * s, 40 * s, 9 * s);
-    g.fillStyle(0x202a32).fillRoundedRect(x - 13 * s, y - 61 * s, 26 * s, 30 * s, 6 * s);
-    g.fillStyle(0xd9e9dd).fillRoundedRect(x - 8 * s, y - 53 * s, 16 * s, 4 * s, 2 * s);
-    g.fillStyle(color).fillRoundedRect(x - 16 * s, y - 92 * s, 32 * s, 30 * s, 9 * s);
-    g.fillStyle(0x303739).fillRoundedRect(x - 12 * s, y - 85 * s, 24 * s, 11 * s, 4 * s);
-    g.fillStyle(0x9be8e1).fillRect(x - 7 * s, y - 80 * s, 14 * s, 2 * s);
-    if (form === 2) {
-      g.fillStyle(color).fillRoundedRect(x - 30 * s, y - 66 * s, 13 * s, 13 * s, 4 * s)
-        .fillRoundedRect(x + 17 * s, y - 66 * s, 13 * s, 13 * s, 4 * s);
-    }
-    const blasterLength = 30 + run.profile.blaster * 5;
-    g.fillStyle(0x151e22).fillRoundedRect(x + 23 * s, y - 76 * s, 12 * s, blasterLength * s, 4 * s);
-    g.fillStyle(0xa6f5e8).fillRect(x + 26 * s, y - 73 * s, 6 * s, 5 * s);
+    this.turn += (Math.max(-1,Math.min(1,(run.lane-run.position)*4 + run.direction)) - this.turn) * .18;
+    g.fillStyle(0x80fff5,.35).fillEllipse(x,y+4,82*s,22*s);
+    g.fillStyle(0x142749).fillEllipse(x,y,71*s,15*s);
+    g.lineStyle(2,run.form.color).strokeEllipse(x,y,71*s,15*s);
+    drawDiver(g,x,y,s,run.form.color,run.formIndex,this.turn,run.weapon);
   }
 
   private drawEffects(run: Run) {

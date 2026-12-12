@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { FINISH, MAX_ENERGY, price, readProfile, Run, saveProfile, SECTORS, type RunEvent } from './game';
+import { BLASTERS, FINISH, MAX_ENERGY, price, readProfile, Run, saveProfile, SECTORS, type RunEvent } from './game';
 import { RoadScene } from './road-scene';
 import './style.css';
 
@@ -13,7 +13,7 @@ const nodes = {
   distanceBar: element('distance-bar'), notice: element('notice'), menu: element('menu'),
   kicker: element('menu-kicker'), title: element('menu-title'), copy: element('menu-copy'),
   record: element('menu-record'), controls: element('controls'), shop: element('shop'),
-  shopCoins: element('shop-coins'), joystick: element('joystick'), knob: element('knob'),
+  shopCoins: element('shop-coins'), weapon: element('weapon'),
   fire: element<HTMLButtonElement>('fire'), primary: element<HTMLButtonElement>('primary'),
   pause: element<HTMLButtonElement>('pause'), sound: element<HTMLButtonElement>('sound'),
   garage: element<HTMLButtonElement>('garage'), closeShop: element<HTMLButtonElement>('close-shop'),
@@ -63,6 +63,7 @@ function renderHud() {
   text(nodes.meters, String(Math.floor(run.distance)));
   nodes.energyBar.style.transform = 'scaleX(' + run.energy / MAX_ENERGY + ')';
   nodes.distanceBar.style.transform = 'scaleX(' + run.distance / FINISH + ')';
+  text(nodes.weapon, BLASTERS[run.weapon] + ' · ' + run.damage + ' DMG');
   nodes.fire.classList.toggle('active', run.firing);
   if (!nodes.notice.hidden && performance.now() > noticeUntil) nodes.notice.hidden = true;
 }
@@ -83,8 +84,8 @@ function renderMenu() {
 
   if (state === 'ready') {
     nodes.kicker.textContent = '600 M · 3 SECTORS';
-    nodes.title.textContent = 'Cross the Divide.';
-    nodes.copy.textContent = 'Grab energy to evolve. Dodge barriers and blast your way through the scrapyard.';
+    nodes.title.textContent = 'Ride the Rift.';
+    nodes.copy.textContent = 'Drag sideways to steer and fire. Hit each blaster icon until its counter reaches zero.';
     nodes.primary.textContent = 'Start run';
   } else if (state === 'paused') {
     nodes.kicker.textContent = SECTORS[run.sector] + ' · ' + Math.floor(run.distance) + ' m';
@@ -93,7 +94,7 @@ function renderMenu() {
     nodes.primary.textContent = 'Resume run';
   } else if (state === 'won' || state === 'lost') {
     nodes.kicker.textContent = Math.floor(run.distance) + ' M · +' + run.coins + ' COINS';
-    nodes.title.textContent = state === 'won' ? 'Divide crossed.' : 'Energy depleted.';
+    nodes.title.textContent = state === 'won' ? 'Rift crossed.' : 'Energy depleted.';
     nodes.copy.textContent = 'Your coins are ready to spend in the garage.';
     nodes.primary.textContent = 'Run again';
   }
@@ -157,7 +158,8 @@ function resetInput() {
   spaceDown = false;
   steeringPointer = firePointer = null;
   run.firing = false;
-  nodes.knob.style.removeProperty('--knob');
+  run.direction = 0;
+  held.clear();
 }
 
 function pause() {
@@ -221,31 +223,33 @@ nodes.closeShop.onclick = () => {
 nodes.buyBlaster.onclick = () => { if (run.upgrade('blaster')) renderShop(); };
 nodes.buyArmor.onclick = () => { if (run.upgrade('armor')) renderShop(); };
 
-function steerPointer(event: PointerEvent) {
-  const box = nodes.joystick.getBoundingClientRect();
-  const axis = Math.max(-1, Math.min(1, (event.clientX - box.left - box.width / 2) / (box.width * .35)));
-  run.steer(axis < -.3 ? -1 : axis > .3 ? 1 : 0);
-  nodes.knob.style.setProperty('--knob', axis * 37 + 'px');
-}
-nodes.joystick.onpointerdown = event => {
-  if (steeringPointer !== null || event.button !== 0) return;
+const held = new Set<string>();
+let lastX = 0;
+canvas.onpointerdown = event => {
+  if (run.state !== 'playing' || steeringPointer !== null || event.button !== 0) return;
   steeringPointer = event.pointerId;
-  nodes.joystick.setPointerCapture(event.pointerId);
-  steerPointer(event);
+  canvas.setPointerCapture(event.pointerId);
+  lastX = event.clientX;
+  run.firing = true;
 };
-nodes.joystick.onpointermove = event => {
-  if (event.pointerId === steeringPointer) steerPointer(event);
+canvas.onpointermove = event => {
+  if (event.pointerId !== steeringPointer) return;
+  const laneWidth = (canvas.clientHeight * 30 / 570 + canvas.clientWidth * .44) / 1.5;
+  run.steer(run.lane + (event.clientX - lastX) / laneWidth);
+  lastX = event.clientX;
 };
-function endSteering(event: PointerEvent) {
+function releaseDrag(event: PointerEvent) {
   if (event.pointerId !== steeringPointer) return;
   steeringPointer = null;
-  nodes.knob.style.removeProperty('--knob');
+  run.firing = spaceDown || firePointer !== null;
 }
-nodes.joystick.onpointerup = nodes.joystick.onpointercancel = nodes.joystick.onlostpointercapture = endSteering;
-nodes.joystick.onclick = event => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('[data-steer]');
-  if (button && event.detail === 0) run.steer(run.lane + Number(button.dataset.steer));
-};
+canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = releaseDrag;
+
+function updateDirection() {
+  const left = held.has('ArrowLeft') || held.has('KeyA');
+  const right = held.has('ArrowRight') || held.has('KeyD');
+  run.direction = Number(right) - Number(left);
+}
 
 nodes.fire.onpointerdown = event => {
   if (firePointer !== null || event.button !== 0 || run.state !== 'playing') return;
@@ -257,7 +261,7 @@ nodes.fire.onpointerdown = event => {
 function endFire(event: PointerEvent) {
   if (event.pointerId !== firePointer) return;
   firePointer = null;
-  run.firing = spaceDown;
+  run.firing = spaceDown || steeringPointer !== null;
 }
 nodes.fire.onpointerup = nodes.fire.onpointercancel = nodes.fire.onlostpointercapture = endFire;
 
@@ -269,12 +273,10 @@ window.addEventListener('keydown', event => {
     return;
   }
   if (run.state !== 'playing') return;
-  if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+  if (['ArrowLeft', 'ArrowRight', 'KeyA', 'KeyD'].includes(event.code)) {
     event.preventDefault();
-    run.steer(run.lane - 1);
-  } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
-    event.preventDefault();
-    run.steer(run.lane + 1);
+    held.add(event.code);
+    updateDirection();
   } else if (event.code === 'Space') {
     event.preventDefault();
     spaceDown = true;
@@ -282,9 +284,10 @@ window.addEventListener('keydown', event => {
   }
 });
 window.addEventListener('keyup', event => {
+  if (held.delete(event.code)) updateDirection();
   if (event.code !== 'Space') return;
   spaceDown = false;
-  run.firing = firePointer !== null;
+  run.firing = firePointer !== null || steeringPointer !== null;
 });
 window.addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
